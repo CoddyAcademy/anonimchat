@@ -1,30 +1,32 @@
-const token = "8062050939:AAFzQ3OHMIMzzeCB8B-hN1NsNRY2eitegWI";
 const TelegramBot = require("node-telegram-bot-api")
+const fs = require("fs")
 
+const token = "8062050939:AAFzQ3OHMIMzzeCB8B-hN1NsNRY2eitegWI"
 
 const bot = new TelegramBot(token, { polling: true })
 
-let waitingUser = []
+let waitingUsers = []
 let activeChats = {}
-let allUsers = new Set()
-let lastActive = {}
+let stats = { users: [] }
 
-// ⏳ Online userlarni 5 daqiqadan keyin tozalash
-setInterval(() => {
-    const now = Date.now()
-    for (let userId in lastActive) {
-        if (now - lastActive[userId] > 5 * 60 * 1000) {
-            delete lastActive[userId]
-        }
-    }
-}, 30000)
+// Load stats from file if exists
+if (fs.existsSync("stats.json")) {
+    stats = JSON.parse(fs.readFileSync("stats.json", "utf-8"))
+}
 
-// ✅ START komandasi
+function saveStats() {
+    fs.writeFileSync("stats.json", JSON.stringify(stats, null, 2))
+}
+
 bot.onText(/\/start/, (msg) => {
-    let chatId = msg.chat.id
-    allUsers.add(chatId)
+    const chatId = msg.chat.id
 
-    bot.sendMessage(chatId, "Salom! Anonim suhbat botiga xush kelibsiz ✌😉", {
+    if (!stats.users.includes(chatId)) {
+        stats.users.push(chatId)
+        saveStats()
+    }
+
+    bot.sendMessage(chatId, "Salom! Anonim chatga xush kelibsiz!", {
         reply_markup: {
             keyboard: [
                 [{ text: "Chat izlash" }],
@@ -37,81 +39,63 @@ bot.onText(/\/start/, (msg) => {
 })
 
 bot.on("message", (msg) => {
-    let chatId = msg.chat.id
-    let text = msg.text
+    const chatId = msg.chat.id
+    const text = msg.text
 
-    allUsers.add(chatId)
-    lastActive[chatId] = Date.now()
-
-    // 📊 STATISTIKA
-    if (text === "📊 Statistika" || text === "/stats") {
-        let stats = `
-📊 *Statistika:*
-
-👥 Jami foydalanuvchilar: *${allUsers.size}*
-🔎 Chat izlayotganlar: *${waitingUser.length}*
-💬 Aktiv chatlar: *${Object.keys(activeChats).length / 2}*
-🟢 Online (5 daqiqa ichida): *${Object.keys(lastActive).length}*
-        `
-        bot.sendMessage(chatId, stats, { parse_mode: "Markdown" })
-        return
-    }
-
-    // 🔍 CHAT IZLASH
     if (text === "Chat izlash") {
         if (activeChats[chatId]) {
-            bot.sendMessage(chatId, "Siz allaqachon suhbatdasiz ✅")
+            bot.sendMessage(chatId, "❗ Siz allaqachon suhbatdasiz!")
             return
         }
 
-        if (waitingUser.includes(chatId)) {
-            bot.sendMessage(chatId, "⏳ Siz allaqachon suhbatdosh kutyapsiz...")
-            return
-        }
+        if (waitingUsers.length > 0) {
+            const partnerId = waitingUsers.shift()
 
-        if (waitingUser.length > 0) {
-            let partnerId = waitingUser.shift()
-
-            // ❗ Himoya: o'ziga o'zi ulanib qolmaslik
-            if (partnerId === chatId) {
-                if (waitingUser.length > 0) {
-                    partnerId = waitingUser.shift()
-                } else {
-                    waitingUser.push(chatId)
-                    bot.sendMessage(chatId, "🔍 Suhbatdosh izlanmoqda...")
-                    return
-                }
-            }
+            if (partnerId === chatId) return // o‘ziga teng bo‘lsa to‘xtaydi ✅
 
             activeChats[chatId] = partnerId
             activeChats[partnerId] = chatId
 
-            bot.sendMessage(chatId, "✅ Suhbat boshlandi")
-            bot.sendMessage(partnerId, "✅ Suhbat boshlandi")
+            bot.sendMessage(chatId, "✅ Suhbat topildi! Gaplasha boshlang!")
+            bot.sendMessage(partnerId, "✅ Suhbat topildi! Gaplasha boshlang!")
         } else {
-            waitingUser.push(chatId)
-            bot.sendMessage(chatId, "🔍 Suhbatdosh izlanmoqda...")
+            waitingUsers.push(chatId)
+            bot.sendMessage(chatId, "⏳ Suhbatdosh izlanmoqda...")
         }
+
         return
     }
 
-    // ❌ SUHBATNI TO‘XTATISH
     if (text === "To'xtatish") {
         if (activeChats[chatId]) {
             const partnerId = activeChats[chatId]
-            bot.sendMessage(partnerId, "❌ Suhbatdosh suhbatni tark etdi.")
-            bot.sendMessage(chatId, "❌ Suhbat yakunlandi.")
+
+            bot.sendMessage(chatId, "❌ Suhbat tugatildi")
+            bot.sendMessage(partnerId, "❌ Suhbat tugatildi, qayta /start bosing")
 
             delete activeChats[partnerId]
             delete activeChats[chatId]
         } else {
-            bot.sendMessage(chatId, "Siz hozir hech kim bilan gaplashmayapsiz ❗")
+            bot.sendMessage(chatId, "Siz hozir hech kim bilan gaplashmayapsiz!")
         }
+
+        const index = waitingUsers.indexOf(chatId)
+        if (index !== -1) waitingUsers.splice(index, 1)
+
         return
     }
 
-    // 💬 Xabarni boshqa tomonga uzatish
-    if (activeChats[chatId]) {
+    if (text === "📊 Statistika") {
+        return bot.sendMessage(chatId, 
+`📊 Bot statistikasi:
+👤 Jami foydalanuvchilar: ${stats.users.length}
+🔍 Kutayotganlar: ${waitingUsers.length}
+💬 Suhbatlashayotgan juftliklar: ${Object.keys(activeChats).length / 2}`
+        )
+    }
+
+    // ✅ Xabarni faqat boshqa userga yuboradi
+    if (activeChats[chatId] && activeChats[chatId] !== chatId) {
         bot.sendMessage(activeChats[chatId], text)
     }
 })
